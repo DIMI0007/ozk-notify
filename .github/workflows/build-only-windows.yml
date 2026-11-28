@@ -15,6 +15,8 @@ jobs:
         run: cmake --preset windows-ci-x64
       - name: Build Windows x64 DLL
         run: cmake --build --preset windows-x64 --config RelWithDebInfo --parallel
+      - name: Test Notify logic
+        run: ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
       - name: Stage OBS 33 plugin package
         shell: pwsh
         run: |
@@ -49,7 +51,9 @@ jobs:
         run: |
           choco install nsis --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & 'C:\Program Files (x86)\NSIS\makensis.exe' '/DPACKAGE_DIR=package\stream-notify' 'installer\StreamNotify.nsi'
+          $packageDir = (Resolve-Path package/stream-notify).Path
+          $installScript = (Resolve-Path installer/Install-Notify.ps1).Path
+          & 'C:\Program Files (x86)\NSIS\makensis.exe' "/DPACKAGE_DIR=$packageDir" "/DINSTALL_SCRIPT=$installScript" 'installer\StreamNotify.nsi'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Move-Item OZKNotify-1.0.25-OBS33-Windows-x64-Setup.exe package/
       - uses: actions/upload-artifact@v4

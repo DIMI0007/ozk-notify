@@ -1,4 +1,4 @@
-; Build with NSIS 3:
+﻿; Build with NSIS 3:
 ; makensis /DPACKAGE_DIR=C:\path\to\package\stream-notify installer\StreamNotify.nsi
 Unicode true
 !include "MUI2.nsh"
@@ -8,6 +8,9 @@ Unicode true
 
 !ifndef PACKAGE_DIR
 !error "Pass /DPACKAGE_DIR=path_to_staged_stream-notify_folder"
+!endif
+!ifndef INSTALL_SCRIPT
+!error "Pass /DINSTALL_SCRIPT=absolute_path_to_Install-Notify.ps1"
 !endif
 
 Name "OZK Notify 1.0.25"
@@ -69,7 +72,7 @@ Section "OZK Notify" SecPlugin
   SetOutPath "$PLUGINSDIR\payload"
   File /r "${PACKAGE_DIR}\*"
   SetOutPath "$PLUGINSDIR"
-  File /oname=Install-Notify.ps1 "installer\Install-Notify.ps1"
+  File /oname=Install-Notify.ps1 "${INSTALL_SCRIPT}"
   StrCpy $ReportPath "$TEMP\OZKNotify-install-report.txt"
   StrCpy $PowerShell "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
   IfFileExists "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" 0 +2
