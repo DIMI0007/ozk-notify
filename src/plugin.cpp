@@ -53,14 +53,19 @@ void installDock()
 {
     if (g_exiting || g_panel) return;
     auto* window = static_cast<QMainWindow*>(obs_frontend_get_main_window());
-    if(!window) return;
+    if(!window) {
+        blog(LOG_WARNING,"[OZK Notify] Dock registration delayed: OBS main window is unavailable");
+        return;
+    }
+    blog(LOG_INFO,"[OZK Notify] Registering dock id=stream-notify-dock");
     auto* panel = new StreamDock;
     if (!obs_frontend_add_dock_by_id("stream-notify-dock", "OZK Notify", panel)) {
         delete panel;
-        blog(LOG_ERROR,"[OZK Notify] Could not register dock");
+        blog(LOG_ERROR,"[OZK Notify] Dock registration failed: id=stream-notify-dock is already in use");
         return;
     }
     g_panel = panel;
+    blog(LOG_INFO,"[OZK Notify] Dock registered successfully; menu toggle created");
     // OBS stores geometry. Its dock registration starts hidden, so persist the
     // user's visibility preference separately and restore it after registration.
     auto* dock = window->findChild<QDockWidget*>("stream-notify-dock");
@@ -72,18 +77,22 @@ void installDock()
             const bool first=!saved.contains("visible");
             if(first){dock->setFloating(false);window->addDockWidget(Qt::RightDockWidgetArea,dock);}
             dock->setVisible(saved.value("visible",true).toBool());
+            blog(LOG_INFO,"[OZK Notify] Dock visibility restored: %s",dock->isVisible()?"visible":"hidden");
             QObject::connect(dock->toggleViewAction(),&QAction::toggled,dock,[path,window](bool visible){
                 if(path.isEmpty()||!window->isVisible()||window->isMinimized())return;
                 QSettings state(path,QSettings::IniFormat);state.setValue("visible",visible);state.sync();
             });
         });
-    }
+    } else blog(LOG_WARNING,"[OZK Notify] Dock registered but QDockWidget lookup failed; OBS owns the menu toggle");
 }
 void onFrontend(enum obs_frontend_event event, void*)
 {
     if(g_exiting) return;
     switch(event) {
-        case OBS_FRONTEND_EVENT_FINISHED_LOADING: installDock(); break;
+        case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+            blog(LOG_INFO,"[OZK Notify] OBS frontend finished loading");
+            installDock();
+            break;
         case OBS_FRONTEND_EVENT_STREAMING_STARTED:
             if(g_panel) g_panel->refreshStreamingState();
             break;
@@ -108,12 +117,15 @@ MODULE_EXPORT const char* obs_module_description(void)
 bool obs_module_load(void)
 {
     g_exiting = false;
+    blog(LOG_INFO,"[OZK Notify] Module entry: version=%s build=%s OBS=%s Qt=%s/%s",
+        STREAM_NOTIFY_VERSION,STREAM_NOTIFY_BUILD,obs_get_version_string(),QT_VERSION_STR,qVersion());
     char* tlsDirectory=obs_module_file("qt-plugins");
     if(tlsDirectory) {
         g_qtPluginPath=QString::fromUtf8(tlsDirectory);
         bfree(tlsDirectory);
         QCoreApplication::addLibraryPath(g_qtPluginPath);
-    }
+        blog(LOG_INFO,"[OZK Notify] Qt TLS plugin path registered: %s",g_qtPluginPath.toUtf8().constData());
+    } else blog(LOG_WARNING,"[OZK Notify] Qt TLS plugin path is unavailable");
     if(!QSslSocket::supportsSsl() && QSslSocket::availableBackends().contains("schannel"))
         QSslSocket::setActiveBackend("schannel");
     blog(LOG_INFO,"[OZK Notify] HTTPS support: %s; TLS backend: %s",
@@ -126,6 +138,7 @@ bool obs_module_load(void)
 }
 void obs_module_unload(void)
 {
+    blog(LOG_INFO,"[OZK Notify] Module unload started; dock registered=%s",g_panel?"yes":"no");
     g_exiting = true;
     if(g_registered) {
         obs_frontend_remove_event_callback(onFrontend, nullptr);

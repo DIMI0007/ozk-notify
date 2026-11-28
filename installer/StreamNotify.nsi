@@ -1,59 +1,85 @@
-; Build with NSIS 3 (makensis):
-; makensis /DPLUGIN_DLL="C:\path\to\stream-notify.dll" installer\StreamNotify.nsi
+; Build with NSIS 3:
+; makensis /DPACKAGE_DIR=C:\path\to\package\stream-notify installer\StreamNotify.nsi
 Unicode true
 !include "MUI2.nsh"
-!ifndef PLUGIN_DLL
-!error "Pass /DPLUGIN_DLL=absolute_path_to_built_dll"
+!include "LogicLib.nsh"
+!include "nsDialogs.nsh"
+!include "x64.nsh"
+
+!ifndef PACKAGE_DIR
+!error "Pass /DPACKAGE_DIR=path_to_staged_stream-notify_folder"
 !endif
-!ifndef QT_WEBSOCKETS_DLL
-!error "Pass /DQT_WEBSOCKETS_DLL=path_to_matching_Qt6WebSockets.dll"
-!endif
-Name "OZK Notify 1.0"
-OutFile "StreamNotify-1.0.0-Windows-x64-Setup.exe"
+
+Name "OZK Notify 1.0.25"
+OutFile "OZKNotify-1.0.25-OBS33-Windows-x64-Setup.exe"
 InstallDir "$PROGRAMFILES64\obs-studio"
 RequestExecutionLevel admin
 ShowInstDetails show
-ShowUninstDetails show
 !define MUI_ABORTWARNING
+!define MUI_DIRECTORYPAGE_TEXT_TOP "Укажите папку OBS Studio с bin\64bit\obs64.exe. Для Steam и Portable выберите их собственную папку OBS."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
+Page custom ModePage ModeLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
-!insertmacro MUI_UNPAGE_CONFIRM
-!insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
 !insertmacro MUI_LANGUAGE "English"
 
-Section "OZK Notify" SecPlugin
-  SetRegView 64
-  IfFileExists "$INSTDIR\bin\64bit\obs64.exe" found no_obs
-  no_obs:
-    MessageBox MB_ICONSTOP "OBS Studio x64 is not present in this directory. Select your OBS installation folder."
+Var InstallMode
+Var StandardRadio
+Var PortableRadio
+Var PowerShell
+Var ReportPath
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "Для OZK Notify нужна Windows x64."
     Abort
-  found:
-  ; OBS must be closed by the user before installing.
-  CreateDirectory "$INSTDIR\obs-plugins\64bit"
-  SetOutPath "$INSTDIR\obs-plugins\64bit"
-  File /oname=stream-notify.dll "${PLUGIN_DLL}"
-  ; Qt6WebSockets is a runtime dependency and should be found next to obs64.exe.
-  ; Do not overwrite a copy OBS/another plugin has already provided.
-  IfFileExists "$INSTDIR\bin\64bit\Qt6WebSockets.dll" websocket_present
-    SetOutPath "$INSTDIR\bin\64bit"
-    File /oname=Qt6WebSockets.dll "${QT_WEBSOCKETS_DLL}"
-  websocket_present:
+  ${EndIf}
+  StrCpy $InstallMode "Standard"
+FunctionEnd
 
-  WriteUninstaller "$INSTDIR\StreamNotify-Uninstall.exe"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\StreamNotify" "DisplayName" "OZK Notify 1.0 for OBS"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\StreamNotify" "UninstallString" '"$INSTDIR\StreamNotify-Uninstall.exe"'
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\StreamNotify" "InstallLocation" "$INSTDIR"
-  WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\StreamNotify" "NoModify" 1
-SectionEnd
+Function ModePage
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 30u "Как запущена выбранная OBS?"
+  Pop $0
+  ${NSD_CreateRadioButton} 0 38u 100% 22u "Обычная или Steam OBS (папка ProgramData)"
+  Pop $StandardRadio
+  ${NSD_CreateRadioButton} 0 64u 100% 22u "Portable OBS (папка plugins внутри OBS)"
+  Pop $PortableRadio
+  ${NSD_Check} $StandardRadio
+  nsDialogs::Show
+FunctionEnd
 
-Section "Uninstall"
-  SetRegView 64
-  Delete "$INSTDIR\obs-plugins\64bit\stream-notify.dll"
-  ; Leave shared Qt6WebSockets.dll in bin/64bit on uninstall, as other plugins may use it.
-  Delete "$INSTDIR\StreamNotify-Uninstall.exe"
-  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\StreamNotify"
-  ; User settings remain in OBS profile by design (do not destroy tokens on uninstall).
+Function ModeLeave
+  ${NSD_GetState} $PortableRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $InstallMode "Portable"
+  ${Else}
+    StrCpy $InstallMode "Standard"
+  ${EndIf}
+FunctionEnd
+
+Section "OZK Notify" SecPlugin
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR\payload"
+  File /r "${PACKAGE_DIR}\*"
+  SetOutPath "$PLUGINSDIR"
+  File /oname=Install-Notify.ps1 "installer\Install-Notify.ps1"
+  StrCpy $ReportPath "$TEMP\OZKNotify-install-report.txt"
+  StrCpy $PowerShell "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+  IfFileExists "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" 0 +2
+    StrCpy $PowerShell "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+  DetailPrint "Проверка OBS 33, Windows x64, Qt и файлов плагина..."
+  ExecWait '"$PowerShell" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\Install-Notify.ps1" -ObsRoot "$INSTDIR" -PayloadDir "$PLUGINSDIR\payload" -Mode "$InstallMode" -ReportPath "$ReportPath"' $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "OZK Notify не установлен. Причина в отчёте: $ReportPath"
+    Abort
+  ${EndIf}
+  DetailPrint "Файлы OZK Notify проверены после установки."
+  MessageBox MB_ICONINFORMATION "OZK Notify установлен. Запустите OBS и откройте Док-панели > OZK Notify. Отчёт: $ReportPath"
 SectionEnd

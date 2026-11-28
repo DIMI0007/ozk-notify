@@ -1,7 +1,7 @@
 name: Build OZK Notify package only (Windows)
 on:
   push:
-    branches: [main]
+    branches: [main, codex/notify-install-diagnostics]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,6 +29,8 @@ jobs:
           Remove-Item 'package/stream-notify/bin'
           if (!(Test-Path package/stream-notify/stream-notify.dll)) { throw 'OBS 33 plugin layout missing' }
           if (Test-Path package/stream-notify/bin) { throw 'Legacy plugin layout remains' }
+          node installer/check-package.mjs package/stream-notify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem package/stream-notify -Recurse -Filter *.dll | Get-FileHash | Format-Table -AutoSize | Out-File package/SHA256.txt
           $spec = Get-Content buildspec.json -Raw | ConvertFrom-Json
           $dlls = @(Get-ChildItem package/stream-notify -Recurse -Filter *.dll | ForEach-Object {
@@ -36,8 +38,22 @@ jobs:
             [ordered]@{ file = $_.FullName.Substring((Resolve-Path package).Path.Length + 1); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash; signature = [string]$signature.Status }
           })
           [ordered]@{ product='OZK Notify'; version=$spec.version; commit=$env:GITHUB_SHA; run=$env:GITHUB_RUN_ID; obs='33.0.0'; qt='6.11.1'; packageType='unsigned-build'; files=$dlls } | ConvertTo-Json -Depth 5 | Set-Content package/BUILD_INFO.json -Encoding utf8
+          $pluginRoot = (Resolve-Path package/stream-notify).Path
+          $files = @(Get-ChildItem package/stream-notify -Recurse -File | ForEach-Object {
+            [ordered]@{ path=$_.FullName.Substring($pluginRoot.Length + 1).Replace('\','/'); sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+          })
+          [ordered]@{ version=$spec.version; files=$files } | ConvertTo-Json -Depth 5 | Set-Content package/stream-notify/INSTALL-MANIFEST.json -Encoding utf8
+          Copy-Item installer/Install-Notify.ps1 package/Install-Notify.ps1
+      - name: Build checked Windows installer
+        shell: pwsh
+        run: |
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & 'C:\Program Files (x86)\NSIS\makensis.exe' '/DPACKAGE_DIR=package\stream-notify' 'installer\StreamNotify.nsi'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item OZKNotify-1.0.25-OBS33-Windows-x64-Setup.exe package/
       - uses: actions/upload-artifact@v4
         with:
-          name: OZKNotify-1.0.24-OBS33-Windows-x64
+          name: OZKNotify-1.0.25-OBS33-Windows-x64
           path: package/
           if-no-files-found: error
