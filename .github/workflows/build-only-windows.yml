@@ -55,7 +55,7 @@ jobs:
           $installScript = (Resolve-Path installer/Install-Notify.ps1).Path
           & 'C:\Program Files (x86)\NSIS\makensis.exe' "/DPACKAGE_DIR=$packageDir" "/DINSTALL_SCRIPT=$installScript" 'installer\StreamNotify.nsi'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Move-Item OZKNotify-1.0.25-OBS33-Windows-x64-Setup.exe package/
+          Move-Item installer/OZKNotify-1.0.25-OBS33-Windows-x64-Setup.exe package/
       - uses: actions/upload-artifact@v4
         with:
           name: OZKNotify-1.0.25-OBS33-Windows-x64
