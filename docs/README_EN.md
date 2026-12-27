@@ -24,7 +24,7 @@ OZK Notify works on its own when you sign in here and configure recipients. If O
 
 ## Install
 
-1. Close OBS and [download the latest successful build](https://github.com/DIMI0007/ozk-notify/actions/workflows/build-test-windows.yml).
+1. Close OBS and [download the latest successful package](https://github.com/DIMI0007/ozk-notify/actions/workflows/build-only-windows.yml).
 2. Copy the entire `stream-notify` folder into `C:\ProgramData\obs-studio\plugins\`. Replace the whole folder when updating.
 3. Start OBS, open the **OZK Notify** dock, and configure recipients. Test buttons verify sending without a live stream.
 

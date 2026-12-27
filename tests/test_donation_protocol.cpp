@@ -55,9 +55,16 @@ int main(int argc,char** argv){
     const auto allThree=renderAnnouncement("{stream_url}","https://youtube.com/watch?v=abc","https://twitch.tv/example",{},&problem,"https://kick.com/example");
     require(problem.isEmpty()&&allThree.split('\n').size()==3&&allThree.contains("kick.com/example"),"Three-platform announcement lost a link");
     store.current.deliveryJournal["main|youtube|id|telegram"]="sent";
+    store.current.deliveryJournal["main|youtube|id|discord"]="inflight";
+    store.current.deliveryJournal["second|twitch|old|telegram"]="reserved";
     require(store.save(),"Announcement delivery journal not saved");
     SettingsStore restored;require(restored.load()&&restored.current.deliveryJournal.value("main|youtube|id|telegram")=="sent",
                                    "Announcement delivery journal lost on restart");
+    require(restored.current.deliveryJournal.value("main|youtube|id|discord")=="unknown"&&
+            restored.current.deliveryJournal.value("second|twitch|old|telegram")=="unknown"&&
+            restored.current.events.join(" ").contains("MAIN_DISCORD: UNKNOWN | Interrupted"),
+            "Interrupted sends must be flagged for manual review without replay");
+    restored.flush();
     store.current.message="background-save-fixture";store.scheduleSave();
     QEventLoop wait;QTimer::singleShot(1200,&wait,&QEventLoop::quit);wait.exec();store.flush();
     SettingsStore backgroundRestored;require(backgroundRestored.load()&&backgroundRestored.current.message=="background-save-fixture",

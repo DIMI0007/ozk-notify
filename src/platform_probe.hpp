@@ -41,7 +41,13 @@ public:
     LivePlatform twitch()const{return twitch_;}
     LivePlatform kick()const{return kick_;}
     void stop();
-    void beginOutputSession(){kickLocal_=false;kick_={};kickManualId_.clear();lastKickId_.clear();kickRetryAt_={};youtubeRetryAt_={};twitchRetryAt_={};}
+    void beginOutputSession(){
+        ++outputSession_;
+        youtubeLocal_=twitchLocal_=kickLocal_=false;
+        youtube_={};twitch_={};kick_={};
+        lastYouTubeId_.clear();lastTwitchId_.clear();lastKickId_.clear();kickManualId_.clear();
+        kickRetryAt_={};youtubeRetryAt_={};twitchRetryAt_={};
+    }
 private:
     using Response=std::function<void(int,QJsonObject)>;
     void request(const QUrl& url,const QByteArray& method,const QByteArray& body,
@@ -77,7 +83,7 @@ private:
     bool youtubeLocal_=false,twitchLocal_=false,youtubeFromChat_=false,twitchFromChat_=false;
     bool youtubeBusy_=false,twitchBusy_=false,stopping_=false;
     int twitchDeviceInterval_=5;
-    quint64 epoch_=0;
+    quint64 epoch_=0,outputSession_=0;
     std::function<void()> changed_;
 };
 }

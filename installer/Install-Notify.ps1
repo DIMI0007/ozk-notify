@@ -71,7 +71,7 @@ try {
     $manifestPath=SafeChild $payload 'INSTALL-MANIFEST.json'
     if(!(Test-Path -LiteralPath $manifestPath -PathType Leaf)){throw 'Package manifest is missing'}
     $manifest=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-    if($manifest.version -ne '1.0.25'){throw 'Unexpected package version'}
+    if($manifest.version -ne '1.0.26'){throw 'Unexpected package version'}
     if(!$manifest.files -or @($manifest.files).Count -lt 3){throw 'Package manifest is incomplete'}
     foreach($item in $manifest.files){
         if($item.path -notmatch '^[A-Za-z0-9._/-]+$' -or $item.path -match '(^|/)\.\.?(/|$)'){throw 'Unsafe file name in manifest'}

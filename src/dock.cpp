@@ -467,7 +467,7 @@ void StreamDock::rebuildNow()
     h->addWidget(settingsButton);
     root_->addLayout(h);
 
-    if (phase_ == Phase::Idle || page_ != Page::Home) central_ = buildRegular();
+    if (phase_ == Phase::Idle || phase_ == Phase::Verifying || page_ != Page::Home) central_ = buildRegular();
     else if (phase_ == Phase::Counting) central_ = buildCountdown();
     else if (phase_ == Phase::Sending) central_ = buildSending();
     else if (phase_ == Phase::Result) central_ = buildResult();
@@ -639,7 +639,8 @@ QWidget* StreamDock::buildHome()
     // Persisted delivery history belongs in the tooltip, not the current session status.
     // Otherwise yesterday's successful announcement looks freshly sent on OBS startup.
     const bool sent=announcementAttempted_&&sentNow;
-    QString outcome=sent?(broadcasting_?uiText("✓ Отправлен","✓ Sent"):
+    QString outcome=phase_==Phase::Verifying?uiText("Ждём подтверждения эфира","Waiting for a live stream"):
+        sent?(broadcasting_?uiText("✓ Отправлен","✓ Sent"):
         uiText("Последний анонс: ✓ отправлен","Last announcement: ✓ sent")):
         partial?uiText("Анонс отправлен частично","Announcement partly delivered"):
         broadcasting_&&cancelled?uiText("Отправка отменена","Cancelled"):
@@ -650,6 +651,11 @@ QWidget* StreamDock::buildHome()
     auto* announcementStatus=label(outcome,sent?"Good":"Hint");
     announcementStatus->setProperty("announcementStatus",true);
     v->addWidget(announcementStatus);
+    if(phase_==Phase::Verifying){
+        auto* cancel=btn(uiText("Отменить отправку","Cancel notification"));
+        connect(cancel,&QPushButton::clicked,this,[this]{cancelCurrent("User cancelled");});
+        v->addWidget(cancel);
+    }
     if(!store_.current.lastTime.isEmpty()){
         auto* historyRow=new QHBoxLayout;historyRow->setSpacing(7);
         const auto when=QDateTime::fromString(store_.current.lastTime,"yyyy-MM-dd HH:mm:ss");
@@ -717,7 +723,8 @@ QWidget* StreamDock::buildJournal(){
         rows->addWidget(label(ok?uiText("✓ Доставлено","✓ Delivered"):failed?uiText("Не отправлено","Not sent"):uiText("Доставка не подтверждена","Delivery unconfirmed"),ok?"Good":"Hint"));
         const auto reason=event.section(" | ",1);
         if(!reason.isEmpty()&&!ok){
-            const QString friendly=reason.contains("401")||reason.contains("403")||reason.contains("404")?uiText("Проверьте подключение получателя и права отправки.","Check recipient settings and posting permissions."):
+            const QString friendly=reason=="Interrupted"?uiText("OBS закрылся до подтверждения. Проверьте канал перед повтором.","OBS closed before confirmation. Check the channel before resending."):
+                reason.contains("401")||reason.contains("403")||reason.contains("404")?uiText("Проверьте подключение получателя и права отправки.","Check recipient settings and posting permissions."):
                 reason.contains("429")?uiText("Сервис временно ограничил отправку. Попытки завершены.","The service rate-limited delivery. Attempts have ended."):
                 reason.contains("Network")||reason.contains("Connection")?uiText("Проверьте интернет, VPN или прокси. Сообщение могло дойти — сначала проверьте канал.","Check internet, VPN or proxy. The message may have arrived; check the channel before trying again."):
                 serviceStatus(reason,isRu());
@@ -911,7 +918,10 @@ QWidget* StreamDock::buildConnections()
     auto* global = card(&v);
     auto* all = new StreamSwitch(uiText("Анонсировать начало стрима", "Announce stream start"));
     all->setChecked(store_.current.enabled);
-    connect(all, &QCheckBox::toggled, this, [this](bool enabled) {store_.current.enabled=enabled;changeSettings();});
+    connect(all, &QCheckBox::toggled, this, [this](bool enabled) {
+        store_.current.enabled=enabled;changeSettings();
+        if(!enabled)cancelCurrent("Disabled");
+    });
     v->addWidget(all);
     outer->addWidget(global);
 
@@ -1688,8 +1698,9 @@ void StreamDock::streamStarted()
 void StreamDock::cancelCurrent(const QString& reason)
 {
     sn::CpuScope snCpuScope;
-    if(phase_ != Phase::Counting) return;
+    if(phase_ != Phase::Counting && phase_ != Phase::Verifying) return;
     countdown_.stop();
+    verificationTimer_.stop();
     telegram_.status = (telegram_.status == Outcome::Waiting) ? Outcome::Cancelled : telegram_.status;
     discord_.status = (discord_.status == Outcome::Waiting) ? Outcome::Cancelled : discord_.status;
     store_.addEvent("CANCELLED: " + reason);
@@ -1706,7 +1717,7 @@ void StreamDock::streamStopped()
     verificationTimer_.stop();
     donation_.setLive(false);
     alreadyHandled_ = false;
-    if (phase_ == Phase::Counting) {cancelCurrent("Stream stopped"); return;}
+    if (phase_ == Phase::Counting || phase_ == Phase::Verifying) {cancelCurrent("Stream stopped"); return;}
     if (phase_ == Phase::Sending) {
         // Requests already sent must finish independently of the stream output.
         // Aborting here loses a Discord confirmation when the last output stops.
@@ -1735,6 +1746,7 @@ void StreamDock::onPlatformsChanged()
     if(shuttingDown_)return;
     if(page_==Page::Connections||page_==Page::Preview)rebuild();
     if(!broadcasting_)return;
+    if(phase_==Phase::Verifying){dispatch();return;}
     for(const QString platform:{QString("YouTube"),QString("Twitch"),QString("Kick")}){
         const auto live=platform=="YouTube"?platforms_.youtube():platform=="Twitch"?platforms_.twitch():platforms_.kick();
         const QString oldId=mainIds_.value(platform);
@@ -1742,8 +1754,10 @@ void StreamDock::onPlatformsChanged()
         for(const auto channel:{Channel::Telegram,Channel::Discord}){
             const QString oldKey=announcementKey("main",platform,oldId,channel);
             const QString newKey=announcementKey("main",platform,live.id,channel);
-            if(store_.current.deliveryJournal.contains(oldKey)&&!store_.current.deliveryJournal.contains(newKey))
+            if(store_.current.deliveryJournal.contains(oldKey)&&!store_.current.deliveryJournal.contains(newKey)){
                 store_.current.deliveryJournal[newKey]=store_.current.deliveryJournal.value(oldKey);
+                if(store_.current.deliveryJournal.value(oldKey)=="inflight")pendingAliases_[oldKey]=newKey;
+            }
         }
         mainIds_[platform]=live.id;store_.save();
     }
@@ -1777,7 +1791,7 @@ void StreamDock::sendSecondPlatform(const QString& platform,const sn::LivePlatfo
         if(store_.current.deliveryJournal.contains(journalKey))return;
         if(channel==Channel::Telegram&&!validTelegram(snapshot.token,snapshot.chat))return;
         if(channel==Channel::Discord&&!validDiscord(snapshot.webhook))return;
-        store_.current.deliveryJournal[journalKey]="reserved";
+        store_.current.deliveryJournal[journalKey]="inflight";
         if(!store_.save()){store_.current.deliveryJournal.remove(journalKey);return;}
         secondSender_.send(channel,snapshot,message,[this,journalKey,channel,platform](Delivery result){
             if(shuttingDown_)return;
@@ -1789,31 +1803,42 @@ void StreamDock::sendSecondPlatform(const QString& platform,const sn::LivePlatfo
         });
     };
     send(Channel::Telegram);
-    QTimer::singleShot(1100,this,[this,send,pending]{send(Channel::Discord);secondPending_.remove(pending);});
+    send(Channel::Discord);
+    secondPending_.remove(pending);
     mainIds_[platform]=live.id;
 }
 
 void StreamDock::dispatch()
 {
     sn::CpuScope snCpuScope;
-    if (phase_ != Phase::Counting) return;
+    if (phase_ != Phase::Counting && phase_ != Phase::Verifying) return;
     if (!anyStreamingOutputActive() || !broadcasting_) {cancelCurrent("Stream inactive");return;}
+    if(!store_.current.enabled){cancelCurrent("Disabled");return;}
     const auto youtube=platforms_.youtube(),twitch=platforms_.twitch(),kick=platforms_.kick();
     const bool ytLive=youtube.phase==sn::LivePhase::Live&&!youtube.id.isEmpty()&&validStreamUrl(youtube.url);
     const bool twLive=twitch.phase==sn::LivePhase::Live&&!twitch.id.isEmpty()&&validStreamUrl(twitch.url);
     const bool kiLive=kick.phase==sn::LivePhase::Live&&!kick.id.isEmpty()&&validStreamUrl(kick.url);
     if(!ytLive&&!twLive&&!kiLive){
-        cancelCurrent("No active platform");
-        statusText_=uiText("Активные трансляции не подтверждены: анонс не отправлен",
-                           "No active platform verified: announcement not sent");
-        rebuild();return;
+        if(phase_!=Phase::Verifying){
+            store_.addEvent("WAITING_FOR_LIVE_PLATFORM");
+            showPhase(Phase::Verifying);
+        }
+        return;
+    }
+    if(phase_==Phase::Verifying){
+        // While waiting, the home page allows changing or disabling recipients.
+        const auto latest=makeSnapshot(store_.current);
+        if(!latest.telegram&&!latest.discord){cancelCurrent("No recipients");return;}
+        session_=latest;mainTemplate_=store_.current.message;
+        telegram_={session_.telegram?Outcome::Waiting:Outcome::Disabled,{},0};
+        discord_={session_.discord?Outcome::Waiting:Outcome::Disabled,{},0};
     }
     if(ytLive)mainIds_["YouTube"]=youtube.id;
     if(twLive)mainIds_["Twitch"]=twitch.id;
     if(kiLive)mainIds_["Kick"]=kick.id;
     announcementAttempted_=true;
     activePending_ = 0;
-    telegramMainKeys_.clear();discordMainKeys_.clear();
+    QStringList telegramMainKeys,discordMainKeys;
     const quint64 key = generation_;
     auto prepare = [this,ytLive,twLive,kiLive,&youtube,&twitch,&kick](Channel channel,Delivery& outcome,QStringList& keys)->QString {
         if(outcome.status!=Outcome::Waiting)return {};
@@ -1824,52 +1849,64 @@ void StreamDock::dispatch()
             outcome={Outcome::NotConfigured,"Check Discord webhook URL",0};return {};
         }
         QString ytUrl,twUrl,kiUrl;
-        if(ytLive){const QString k=announcementKey("main","YouTube",youtube.id,channel);
-            if(!store_.current.deliveryJournal.contains(k)){ytUrl=youtube.url;keys<<k;}
-            else if(store_.current.deliveryJournal.value(k)=="sent")mainDelivered_=true;}
-        if(twLive){const QString k=announcementKey("main","Twitch",twitch.id,channel);
-            if(!store_.current.deliveryJournal.contains(k)){twUrl=twitch.url;keys<<k;}
-            else if(store_.current.deliveryJournal.value(k)=="sent")mainDelivered_=true;}
-        if(kiLive){const QString k=announcementKey("main","Kick",kick.id,channel);
-            if(!store_.current.deliveryJournal.contains(k)){kiUrl=kick.url;keys<<k;}
-            else if(store_.current.deliveryJournal.value(k)=="sent")mainDelivered_=true;}
-        if(keys.isEmpty()){outcome={Outcome::Disabled,"Already announced",0};return {};}
+        bool uncertain=false,failed=false;
+        auto include=[&](const QString& platform,const sn::LivePlatform& live,QString& url){
+            const auto k=announcementKey("main",platform,live.id,channel);
+            const auto previous=store_.current.deliveryJournal.constFind(k);
+            if(previous==store_.current.deliveryJournal.cend()){url=live.url;keys<<k;}
+            else if(previous.value()=="sent")mainDelivered_=true;
+            else if(previous.value()=="failed")failed=true;
+            else uncertain=true;
+        };
+        if(ytLive)include("YouTube",youtube,ytUrl);
+        if(twLive)include("Twitch",twitch,twUrl);
+        if(kiLive)include("Kick",kick,kiUrl);
+        if(keys.isEmpty()){
+            if(uncertain)outcome={Outcome::Unknown,uiText("Проверьте канал перед повтором","Check the channel before retrying"),0};
+            else if(failed)outcome={Outcome::Failed,uiText("Предыдущая отправка не удалась","Previous delivery failed"),0};
+            else outcome={Outcome::Sent,uiText("Анонс уже отправлен","Already announced"),0};
+            return {};
+        }
         QString error;const QString message=renderAnnouncement(mainTemplate_,ytUrl,twUrl,{},&error,kiUrl);
         if(!error.isEmpty()){outcome={Outcome::Failed,error,0};keys.clear();return {};}
-        for(const auto& k:keys)store_.current.deliveryJournal[k]="reserved";
-        if(!store_.save()){
-            for(const auto& k:keys)store_.current.deliveryJournal.remove(k);
-            outcome={Outcome::Failed,"Cannot reserve delivery journal",0};keys.clear();return {};
-        }
         outcome.status=Outcome::Sending;++activePending_;return message;
     };
-    const QString telegramMessage=prepare(Channel::Telegram,telegram_,telegramMainKeys_);
-    const QString discordMessage=prepare(Channel::Discord,discord_,discordMainKeys_);
+    const QString telegramMessage=prepare(Channel::Telegram,telegram_,telegramMainKeys);
+    const QString discordMessage=prepare(Channel::Discord,discord_,discordMainKeys);
     showPhase(Phase::Sending);
-    auto submit=[this,key](Channel channel,const QString& message){
-        sender_.send(channel,session_,message,[this,key,channel](Delivery delivery){
-            if(shuttingDown_||key!=generation_||phase_!=Phase::Sending)return;
-            recordOutcome(channel,delivery);--activePending_;
+    auto submit=[this,key](Channel channel,const QString& message,const QStringList& keys){
+        // The queue is memory-only. Persist just before each independent POST.
+        for(const auto& k:keys)store_.current.deliveryJournal[k]="inflight";
+        if(!store_.save()){
+            for(const auto& k:keys)store_.current.deliveryJournal.remove(k);
+            (channel==Channel::Telegram?telegram_:discord_)={Outcome::Failed,"Cannot save delivery journal",0};
+            --activePending_;return;
+        }
+        sender_.send(channel,session_,message,[this,key,channel,keys](Delivery delivery){
+            if(shuttingDown_)return;
+            recordOutcome(channel,delivery,keys);
+            if(key!=generation_||phase_!=Phase::Sending)return;
+            if(channel==Channel::Telegram)telegram_=delivery;else discord_=delivery;
+            if(delivery.status==Outcome::Sent)mainDelivered_=true;
+            --activePending_;
             if(activePending_<=0)complete();else rebuild();
         });
     };
-    if(telegram_.status==Outcome::Sending)submit(Channel::Telegram,telegramMessage);
-    if(discord_.status==Outcome::Sending)QTimer::singleShot(1100,this,[this,key,submit,discordMessage]{
-        if(!shuttingDown_&&key==generation_)submit(Channel::Discord,discordMessage);
-    });
-    if(activePending_ == 0) complete();
+    if(telegram_.status==Outcome::Sending)submit(Channel::Telegram,telegramMessage,telegramMainKeys);
+    if(discord_.status==Outcome::Sending)submit(Channel::Discord,discordMessage,discordMainKeys);
+    if(activePending_ == 0 && phase_==Phase::Sending) complete();
 }
 
-void StreamDock::recordOutcome(Channel channel, const Delivery& delivery)
+void StreamDock::recordOutcome(Channel channel, const Delivery& delivery, const QStringList& keys)
 {
     sn::CpuScope snCpuScope;
-    if (channel == Channel::Telegram) telegram_ = delivery;
-    else discord_ = delivery;
-    const auto& keys=channel==Channel::Telegram?telegramMainKeys_:discordMainKeys_;
     const QString journalStatus=delivery.status==Outcome::Sent?"sent":delivery.status==Outcome::Unknown?"unknown":"failed";
-    for(const auto& key:keys)store_.current.deliveryJournal[key]=journalStatus;
+    for(const auto& key:keys){
+        store_.current.deliveryJournal[key]=journalStatus;
+        const auto alias=pendingAliases_.take(key);
+        if(!alias.isEmpty())store_.current.deliveryJournal[alias]=journalStatus;
+    }
     store_.save();
-    if(delivery.status==Outcome::Sent)mainDelivered_=true;
     const QString name = channel == Channel::Telegram ? "MAIN_TELEGRAM" : "MAIN_DISCORD";
     store_.addEvent(name + ": " + (delivery.status == Outcome::Sent ? "SENT" :
                               delivery.status == Outcome::Unknown ? "UNKNOWN" : "FAILED")+" | "+delivery.detail.left(240));
@@ -1942,7 +1979,7 @@ void StreamDock::refreshTelemetry() {
     if(shuttingDown_)return;
     monitor_.sample(telemetryClock_.elapsed());
     uint64_t buffers=usage_.buffers;
-    const bool show=phase_==Phase::Idle && page_==Page::Home && isVisible();
+    const bool show=(phase_==Phase::Idle || phase_==Phase::Verifying) && page_==Page::Home && isVisible();
     if(show) {
         sn::BufferCensus census;
         sn::account(census,store_.current);sn::account(census,session_);

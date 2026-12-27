@@ -31,7 +31,7 @@ public:
     void shutdown();
     bool wasLoadedCleanly() const { return loadedCleanly_; }
 private:
-    enum class Phase { Idle, Counting, Sending, Result, Cancelled };
+    enum class Phase { Idle, Counting, Verifying, Sending, Result, Cancelled };
     enum class Page { Home, Connections, Message, Interface, Donations, ManualMessage, Journal, Preview };
     enum class DonationPage { Services, Delivery, Amounts, Templates };
     DonationPage donationPage_ = DonationPage::Services;
@@ -63,7 +63,7 @@ private:
     bool mainDelivered_=false;
     QMap<QString,QString> mainIds_;
     QSet<QString> secondPending_;
-    QStringList telegramMainKeys_,discordMainKeys_;
+    QMap<QString,QString> pendingAliases_;
     QString statusText_;
     QString pendingFocus_;
     QString transientTelegram_;
@@ -137,7 +137,7 @@ private:
     void sendSecondPlatform(const QString& platform,const sn::LivePlatform& live);
     void complete();
     void testChannel(Channel channel);
-    void recordOutcome(Channel channel, const Delivery& outcome);
+    void recordOutcome(Channel channel, const Delivery& outcome, const QStringList& keys);
     QString statusName(const Delivery& d) const;
     void changeSettings();
     void updateSaved(bool success);

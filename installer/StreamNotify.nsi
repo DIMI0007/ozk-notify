@@ -13,8 +13,8 @@ Unicode true
 !error "Pass /DINSTALL_SCRIPT=absolute_path_to_Install-Notify.ps1"
 !endif
 
-Name "OZK Notify 1.0.25"
-OutFile "OZKNotify-1.0.25-OBS33-Windows-x64-Setup.exe"
+Name "OZK Notify 1.0.26"
+OutFile "OZKNotify-1.0.26-OBS33-Windows-x64-Setup.exe"
 InstallDir "$PROGRAMFILES64\obs-studio"
 RequestExecutionLevel admin
 ShowInstDetails show

@@ -175,7 +175,7 @@ void PlatformProbe::check(bool youtubeOutput,bool twitchOutput,const QString& yo
     if(!available(youtubeToken_)||!available(twitchToken_))loadAccounts();
     if(!twitchBusy_)checkTwitch();
     if(!kickBusy_)checkKick();
-    QTimer::singleShot(1700,this,[this]{if(!stopping_&&!youtubeBusy_)checkYouTube();});
+    QTimer::singleShot(1700,this,[this,session=outputSession_]{if(session==outputSession_&&!stopping_&&!youtubeBusy_)checkYouTube();});
 }
 void PlatformProbe::setKick(LivePlatform value){
     if(value.confirmed&&value.phase==LivePhase::Live)lastKickId_=value.id;
@@ -220,8 +220,8 @@ void PlatformProbe::checkYouTube(){
     q.addQueryItem("part","id,status,snippet");q.addQueryItem("broadcastStatus","active");
     q.addQueryItem("broadcastType","all");q.addQueryItem("maxResults","50");url.setQuery(q);
     request(url,"GET",{},("Bearer "+youtubeToken_.value("access_token").toString()).toUtf8(),{},
-        [this](int http,QJsonObject data){
-            youtubeBusy_=false;
+        [this,session=outputSession_](int http,QJsonObject data){
+            youtubeBusy_=false;if(session!=outputSession_)return;
             if(http==401){refreshYouTube();return;}
             if(http!=200){
                 if(http==429||http==403)youtubeRetryAt_=QDateTime::currentDateTimeUtc().addSecs(http==429?120:300);
@@ -250,8 +250,8 @@ void PlatformProbe::checkTwitch(){
     if(!twitch_.confirmed){LivePlatform starting=twitch_;starting.phase=LivePhase::Starting;setTwitch(starting);}
     QUrl url("https://api.twitch.tv/helix/streams");QUrlQuery q;q.addQueryItem("user_login",twitchLogin_);url.setQuery(q);
     request(url,"GET",{},("Bearer "+twitchToken_.value("access_token").toString()).toUtf8(),twitchApiClient().toUtf8(),
-        [this](int http,QJsonObject data){
-            twitchBusy_=false;
+        [this,session=outputSession_](int http,QJsonObject data){
+            twitchBusy_=false;if(session!=outputSession_)return;
             if(http==401){refreshTwitch();return;}
             if(http!=200){
                 if(http==429||http==403)twitchRetryAt_=QDateTime::currentDateTimeUtc().addSecs(http==429?120:300);

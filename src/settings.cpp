@@ -158,6 +158,15 @@ bool SettingsStore::load()
         if(!c)ds.daToken.clear(); if(!dpDecrypted)ds.dpToken.clear();
         error_="Could not decrypt donation tokens";return false;
     }
+    // Legacy reservations might already have reached the service.
+    QSet<QString> interrupted;
+    for(auto it=current.deliveryJournal.begin();it!=current.deliveryJournal.end();++it){
+        if(it.value()!="inflight"&&it.value()!="reserved")continue;
+        it.value()="unknown";
+        const auto type=it.key().startsWith("second|")?QString("SECOND_"):QString("MAIN_");
+        interrupted.insert(type+(it.key().endsWith("|discord")?"DISCORD":"TELEGRAM"));
+    }
+    for(const auto& delivery:interrupted)addEvent(delivery+": UNKNOWN | Interrupted");
     return true;
 }
 

@@ -16,6 +16,27 @@
 #include <iostream>
 static int previewResult(int code){std::cerr<<"Notify UI result: "<<code<<"\n";return code;}
 struct DockPreview {
+    static bool lateConfirmation(StreamDock& panel){
+        // Invalid credentials exercise dispatch without sending an external request.
+        streamPreviewBuiltinLive=true;
+        panel.broadcasting_=true;panel.store_.current.enabled=true;
+        panel.store_.current.telegramEnabled=true;panel.store_.current.telegramToken.clear();
+        panel.store_.current.discordEnabled=false;
+        panel.platforms_.beginOutputSession();panel.phase_=StreamDock::Phase::Counting;
+        panel.announcementAttempted_=false;panel.dispatch();
+        if(panel.phase_!=StreamDock::Phase::Verifying||panel.announcementAttempted_)return false;
+        sn::LivePlatform live;live.phase=sn::LivePhase::Live;live.confirmed=true;
+        live.id="late-stream";live.url="https://www.twitch.tv/example";
+        panel.platforms_.setTwitch(live);
+        if(panel.phase_!=StreamDock::Phase::Result||!panel.announcementAttempted_||
+           panel.telegram_.status!=Outcome::NotConfigured)return false;
+        panel.platforms_.beginOutputSession();panel.phase_=StreamDock::Phase::Counting;
+        panel.announcementAttempted_=false;panel.mainDelivered_=false;panel.dispatch();
+        if(panel.phase_!=StreamDock::Phase::Verifying)return false;
+        panel.cancelCurrent("User cancelled");panel.platforms_.setTwitch(live);
+        streamPreviewBuiltinLive=false;
+        return panel.phase_==StreamDock::Phase::Cancelled&&!panel.announcementAttempted_;
+    }
     static bool personalTwitchClient(StreamDock& panel){
         auto& probe=panel.platforms_;const auto previous=probe.twitchToken_;const bool fromChat=probe.twitchFromChat_;
         probe.twitchFromChat_=true;probe.twitchToken_=QJsonObject{{"client_id","personal-twitch-test"}};
@@ -442,6 +463,7 @@ int main(int argc,char** argv) {
         if(!DockPreview::singleFooter(panel))return previewResult(44);
     }
     std::cout<<"Footer survives repeated dock rebuilds without duplicate labels\n";
+    if(!DockPreview::lateConfirmation(panel))return previewResult(63);
     panel.shutdown();
     std::cout<<"Dock navigation, language and compact-mode smoke tests passed\n";
 }
